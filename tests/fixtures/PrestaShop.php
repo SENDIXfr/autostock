@@ -35,6 +35,7 @@ class Module
     public function trans($message, $parameters = [], $domain = null) { return strtr($message, $parameters); }
     public function displayError($message) { return 'ERROR: ' . $message; }
     public function displayConfirmation($message) { return 'OK: ' . $message; }
+    public function displayInformation($message) { return 'INFO: ' . $message; }
     public function getPermission($action) { return self::$canConfigure; }
     public function install() { return true; }
     public function registerHook($hook) { $this->registeredHooks[] = $hook; return $this->hookRegistrationSucceeds; }
@@ -42,7 +43,9 @@ class Module
 
 class Employee
 {
+    public $superAdmin = true;
     public function isLoggedBack() { return true; }
+    public function isSuperAdmin() { return $this->superAdmin; }
 }
 
 class Shop
@@ -138,6 +141,11 @@ class Db
         return 1;
     }
     public function executeS($sql) { return [['id_shop' => 1], ['id_shop' => 2]]; }
+    public function getRow($sql, $useCache = true)
+    {
+        check(!$useCache && strpos($sql, 'SELECT') === 0, 'Preview must read uncached counts.');
+        return ['disabled' => '2', 'enabled' => '1'];
+    }
     public function execute($sql) { $this->queries[] = $sql; return true; }
     public function Affected_Rows() { return 2; }
     public function delete($table, $where) { return true; }
@@ -147,7 +155,8 @@ class StockAvailable
 {
     public static function addSqlShopRestriction($sql, $idShop, $alias)
     {
-        return ' AND ' . $alias . '.`id_shop` = ' . (int) $idShop . ' AND ' . $alias . '.`id_shop_group` = 0';
+        check($idShop instanceof Shop, 'Stock must resolve from the target shop object.');
+        return ' AND ' . $alias . '.`id_shop` = ' . (int) $idShop->id . ' AND ' . $alias . '.`id_shop_group` = 0';
     }
 }
 

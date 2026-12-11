@@ -4,13 +4,19 @@
 // are removed in finally; no existing PrestaShop tables are read or modified.
 require dirname(__DIR__) . '/src/StockSynchronizer.php';
 
+class Shop
+{
+    public $id;
+    public function __construct($id) { $this->id = $id; }
+}
+
 class StockAvailable
 {
     public static function addSqlShopRestriction($sql, $idShop, $alias)
     {
-        return $idShop === 3 || $idShop === 4
+        return $idShop->id === 3 || $idShop->id === 4
             ? ' AND ' . $alias . '.`id_shop` = 0 AND ' . $alias . '.`id_shop_group` = 7'
-            : ' AND ' . $alias . '.`id_shop` = ' . (int) $idShop . ' AND ' . $alias . '.`id_shop_group` = 0';
+            : ' AND ' . $alias . '.`id_shop` = ' . (int) $idShop->id . ' AND ' . $alias . '.`id_shop_group` = 0';
     }
 }
 
@@ -27,6 +33,7 @@ class IntegrationDatabase
         return $this->affected !== false;
     }
     public function getValue($sql, $useCache = true) { return $this->connection->query($sql)->fetchColumn(); }
+    public function getRow($sql, $useCache = true) { return $this->connection->query($sql)->fetch(PDO::FETCH_ASSOC); }
     public function Affected_Rows() { return $this->affected; }
 }
 
@@ -56,12 +63,16 @@ try {
     // Product 5 has no stock row and product 6 has negative stock.
     $pdo->exec('INSERT INTO `' . $prefix . 'stock_available` VALUES (1,0,1,0,0),(1,0,2,0,9),(2,0,1,0,10),(3,0,1,0,10),(4,0,1,0,4),(4,1,1,0,0),(4,2,1,0,4),(6,0,1,0,-2),(7,0,0,7,0),(8,0,0,7,2)');
     $sync = new Autostock\StockSynchronizer($database, $prefix, 0);
-    verify($sync->synchronize(1, true) === ['disabled' => 3, 'enabled' => 0], 'Zero, missing and negative stock must be disabled.');
+    verify($sync->preview(1, true) === ['disabled' => 2, 'enabled' => 0], 'Preview must exclude missing stock.');
+    verify($sync->synchronize(1, true) === ['disabled' => 2, 'enabled' => 0], 'Zero and negative stock must be disabled.');
+    verify((int) $pdo->query('SELECT active FROM `' . $prefix . 'product_shop` WHERE id_product=5')->fetchColumn() === 1, 'Missing stock must leave the product active.');
     verify($sync->synchronize(1, true) === ['disabled' => 0, 'enabled' => 0], 'Repeated runs must be idempotent.');
     verify((int) $pdo->query('SELECT active FROM `' . $prefix . 'product_shop` WHERE id_product=1 AND id_shop=2')->fetchColumn() === 1, 'Other shops must remain active.');
     verify((int) $pdo->query('SELECT active FROM `' . $prefix . 'product` WHERE id_product=1')->fetchColumn() === 0, 'Default shop base product must match.');
     verify((int) $pdo->query('SELECT active FROM `' . $prefix . 'product_shop` WHERE id_product=4')->fetchColumn() === 1, 'Aggregate stock must be used for combinations.');
     $pdo->exec('UPDATE `' . $prefix . 'stock_available` SET quantity=3 WHERE id_product=1 AND id_shop=1');
+    verify($sync->preview(1, false) === ['disabled' => 0, 'enabled' => 0], 'Preview must respect the reactivation setting.');
+    verify($sync->preview(1, true) === ['disabled' => 0, 'enabled' => 1], 'Preview must count only tracked reactivations.');
     verify($sync->synchronize(1, false) === ['disabled' => 0, 'enabled' => 0], 'Reactivation must be optional.');
     verify($sync->synchronize(1, true) === ['disabled' => 0, 'enabled' => 1], 'Restocking must reactivate tracked products.');
     verify((int) $pdo->query('SELECT active FROM `' . $prefix . 'product_shop` WHERE id_product=3')->fetchColumn() === 0, 'Manually disabled products must remain disabled.');

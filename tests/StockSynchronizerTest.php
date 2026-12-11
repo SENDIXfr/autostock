@@ -1,6 +1,12 @@
 <?php
 
 namespace {
+    final class Shop
+    {
+        public $id;
+        public function __construct($id) { $this->id = $id; }
+    }
+
     final class StockAvailable
     {
         public static $sharedStock = false;
@@ -11,7 +17,7 @@ namespace {
                 return ' AND ' . $alias . '.`id_shop` = 0 AND ' . $alias . '.`id_shop_group` = 7';
             }
 
-            return ' AND ' . $alias . '.`id_shop` = ' . (int) $idShop
+            return ' AND ' . $alias . '.`id_shop` = ' . (int) $idShop->id
                 . ' AND ' . $alias . '.`id_shop_group` = 0';
         }
     }
@@ -84,8 +90,8 @@ namespace Autostock\Tests {
     assertTrue($result === ['disabled' => 3, 'enabled' => 2], 'Unexpected synchronization counters.');
     assertTrue(strpos($allQueries, 'product_shop.`id_shop` = 4') !== false, 'Shop filter is missing.');
     assertTrue(strpos($allQueries, 'stock.`id_product_attribute` = 0') !== false, 'Aggregate stock is not used.');
-    assertTrue(strpos($allQueries, 'COALESCE(stock.`quantity`, 0) &lt;= 0') === false, 'SQL was HTML-escaped.');
-    assertTrue(strpos($allQueries, 'COALESCE(stock.`quantity`, 0) <= 0') !== false, 'Threshold is missing.');
+    assertTrue(strpos($allQueries, 'INNER JOIN `ps_stock_available`') !== false, 'Missing stock must be excluded.');
+    assertTrue(strpos($allQueries, 'stock.`quantity` <= 0') !== false, 'Threshold is missing.');
     assertTrue(strpos($allQueries, 'product_shop.`date_upd` = NOW()') !== false, 'Update date is missing.');
     assertTrue(end($database->queries) === 'COMMIT', 'The transaction was not committed.');
     assertTrue(strpos($allQueries, 'product.`id_shop_default`') !== false, 'Default shop product data must be synchronized.');

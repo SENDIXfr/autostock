@@ -8,7 +8,7 @@ set_error_handler(function ($severity, $message, $file, $line) {
 });
 
 $module = new Autostock();
-check($module->version === '2.3.0' && $module->ps_versions_compliancy['max'] === '9.2.99', 'Compatibility metadata is incorrect.');
+check($module->version === '2.4.0' && $module->ps_versions_compliancy['max'] === '9.2.99', 'Compatibility metadata is incorrect.');
 $content = $module->getContent();
 $links = $module->context->link->moduleLinks;
 check(count($links) === 4, 'Only active shops with the module enabled should have cron and webcron links.');
@@ -48,7 +48,16 @@ check(strpos($module->getContent(), 'ERROR:') !== false && !Configuration::$writ
 $_REQUEST['autostock_token'] = 'admin-token';
 Module::$canConfigure = false;
 check(strpos($module->getContent(), 'ERROR:') !== false && !Configuration::$writes, 'Configuration permission is required.');
+$linksBefore = count($module->context->link->moduleLinks);
+$module->getContent();
+check(count($module->context->link->moduleLinks) === $linksBefore, 'Users without configuration permission must not see cron credentials.');
 Module::$canConfigure = true;
+$module->context->employee->superAdmin = false;
+$content = $module->getContent();
+check(strpos($content, 'Only super administrators') !== false && !Configuration::$writes, 'A delegated employee must not rotate the global token.');
+check(count($module->context->link->moduleLinks) === $linksBefore, 'A delegated employee must not see global cron URLs.');
+check(strpos($content, 'submitAutostockPreview') !== false, 'Delegated employees must still be able to preview changes.');
+$module->context->employee->superAdmin = true;
 Configuration::$failWrite = true;
 check(strpos($module->getContent(), 'could not be regenerated') !== false, 'Failed token persistence must not report success.');
 Configuration::$failWrite = false;
@@ -63,6 +72,12 @@ check(strpos($module->getContent(), 'must be an integer') !== false, 'Malformed 
 $_REQUEST[Autostock::CONFIG_THRESHOLD] = '-2';
 $_REQUEST[Autostock::CONFIG_AUTO_REACTIVATE] = '0';
 check(strpos($module->getContent(), 'OK:') !== false, 'Valid negative thresholds must be saved.');
+
+$_REQUEST = ['submitAutostockPreview' => 1, 'autostock_token' => 'admin-token'];
+$writesBeforePreview = Db::getInstance()->queries;
+$configurationBeforePreview = Configuration::$writes;
+check(strpos($module->getContent(), '4 product(s) would be disabled and 2 enabled') !== false, 'Preview must show counts across enabled context shops.');
+check(Db::getInstance()->queries === $writesBeforePreview && Configuration::$writes === $configurationBeforePreview, 'Preview must not write to the database.');
 
 require dirname(__DIR__) . '/upgrade/upgrade-2.1.0.php';
 $configurationBeforeUpgrade = Configuration::$global;

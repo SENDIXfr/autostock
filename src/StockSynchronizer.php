@@ -21,6 +21,9 @@ final class StockSynchronizer
     /** @var int */
     private $threshold;
 
+    /** @var array<int, string> */
+    private $stockJoins = [];
+
     /**
      * @param object $database PrestaShop Db instance
      * @param string $tablePrefix PrestaShop database prefix
@@ -97,6 +100,30 @@ final class StockSynchronizer
         }
     }
 
+    /** @return array{disabled: int, enabled: int} */
+    public function preview($idShop, $autoReactivate)
+    {
+        $result = $this->database->getRow(
+            'SELECT
+                COUNT(CASE WHEN product_shop.`active` = 1 AND stock.`quantity` <= ' . $this->threshold . ' THEN 1 END) AS disabled,
+                COUNT(CASE WHEN ' . (int) $autoReactivate . ' = 1 AND product_shop.`active` = 0
+                    AND tracked.`id_product` IS NOT NULL AND stock.`quantity` > ' . $this->threshold . ' THEN 1 END) AS enabled
+            FROM `' . $this->tablePrefix . 'product_shop` product_shop'
+            . $this->getStockJoin($idShop) . '
+            LEFT JOIN `' . $this->tablePrefix . 'autostock_disabled` tracked
+                ON tracked.`id_product` = product_shop.`id_product`
+                AND tracked.`id_shop` = product_shop.`id_shop`
+            WHERE product_shop.`id_shop` = ' . (int) $idShop,
+            false
+        );
+
+        if (!$result) {
+            throw new \RuntimeException('Unable to preview the stock synchronization.');
+        }
+
+        return ['disabled' => (int) $result['disabled'], 'enabled' => (int) $result['enabled']];
+    }
+
     private function removeObsoleteTrackingRows($idShop)
     {
         $sql = 'DELETE tracked
@@ -115,14 +142,11 @@ final class StockSynchronizer
         $sql = 'INSERT IGNORE INTO `' . $this->tablePrefix . 'autostock_disabled`
                 (`id_product`, `id_shop`, `date_add`)
             SELECT product_shop.`id_product`, ' . (int) $idShop . ', NOW()
-            FROM `' . $this->tablePrefix . 'product_shop` product_shop
-            LEFT JOIN `' . $this->tablePrefix . 'stock_available` stock
-                ON stock.`id_product` = product_shop.`id_product`
-                AND stock.`id_product_attribute` = 0'
-                . $this->getStockShopRestriction($idShop) . '
+            FROM `' . $this->tablePrefix . 'product_shop` product_shop'
+                . $this->getStockJoin($idShop) . '
             WHERE product_shop.`id_shop` = ' . (int) $idShop . '
                 AND product_shop.`active` = 1
-                AND COALESCE(stock.`quantity`, 0) <= ' . (int) $this->threshold;
+                AND stock.`quantity` <= ' . $this->threshold;
 
         $this->executeOrFail($sql);
     }
@@ -132,16 +156,13 @@ final class StockSynchronizer
         $sql = 'UPDATE `' . $this->tablePrefix . 'product_shop` product_shop
             INNER JOIN `' . $this->tablePrefix . 'autostock_disabled` tracked
                 ON tracked.`id_product` = product_shop.`id_product`
-                AND tracked.`id_shop` = product_shop.`id_shop`
-            LEFT JOIN `' . $this->tablePrefix . 'stock_available` stock
-                ON stock.`id_product` = product_shop.`id_product`
-                AND stock.`id_product_attribute` = 0'
-                . $this->getStockShopRestriction($idShop) . '
+                AND tracked.`id_shop` = product_shop.`id_shop`'
+                . $this->getStockJoin($idShop) . '
             SET product_shop.`active` = 0,
                 product_shop.`date_upd` = NOW()
             WHERE product_shop.`id_shop` = ' . (int) $idShop . '
                 AND product_shop.`active` = 1
-                AND COALESCE(stock.`quantity`, 0) <= ' . (int) $this->threshold;
+                AND stock.`quantity` <= ' . $this->threshold;
 
         $this->executeOrFail($sql);
 
@@ -153,16 +174,13 @@ final class StockSynchronizer
         $sql = 'UPDATE `' . $this->tablePrefix . 'product_shop` product_shop
             INNER JOIN `' . $this->tablePrefix . 'autostock_disabled` tracked
                 ON tracked.`id_product` = product_shop.`id_product`
-                AND tracked.`id_shop` = product_shop.`id_shop`
-            LEFT JOIN `' . $this->tablePrefix . 'stock_available` stock
-                ON stock.`id_product` = product_shop.`id_product`
-                AND stock.`id_product_attribute` = 0'
-                . $this->getStockShopRestriction($idShop) . '
+                AND tracked.`id_shop` = product_shop.`id_shop`'
+                . $this->getStockJoin($idShop) . '
             SET product_shop.`active` = 1,
                 product_shop.`date_upd` = NOW()
             WHERE product_shop.`id_shop` = ' . (int) $idShop . '
                 AND product_shop.`active` = 0
-                AND COALESCE(stock.`quantity`, 0) > ' . (int) $this->threshold;
+                AND stock.`quantity` > ' . $this->threshold;
 
         $this->executeOrFail($sql);
 
@@ -196,9 +214,19 @@ final class StockSynchronizer
                 AND product.`active` <> product_shop.`active`');
     }
 
-    private function getStockShopRestriction($idShop)
+    private function getStockJoin($idShop)
     {
-        return \StockAvailable::addSqlShopRestriction(null, (int) $idShop, 'stock');
+        if (!isset($this->stockJoins[$idShop])) {
+            // An explicit Shop bypasses the current shop/group context in the core helper.
+            $shop = new \Shop((int) $idShop);
+            $this->stockJoins[$idShop] = '
+            INNER JOIN `' . $this->tablePrefix . 'stock_available` stock
+                ON stock.`id_product` = product_shop.`id_product`
+                AND stock.`id_product_attribute` = 0'
+                . \StockAvailable::addSqlShopRestriction(null, $shop, 'stock');
+        }
+
+        return $this->stockJoins[$idShop];
     }
 
     private function executeOrFail($sql)

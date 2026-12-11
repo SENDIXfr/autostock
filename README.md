@@ -14,6 +14,8 @@ La version 2.2.0 ajoute une route webcron dédiée et les URL à copier dans la 
 
 La version 2.3.0 remplace le 404 des produits encore désactivés par autostock par une réponse HTTP `503 Service Unavailable` avec `Retry-After: 3600`.
 
+La version 2.4.0 ajoute une simulation dans le back-office et ignore les produits dont la ligne de stock agrégé est absente.
+
 ## Installation
 
 Le nom technique PrestaShop est `autostock`. Le dossier installé doit donc obligatoirement s'appeler `autostock` et contenir directement `autostock.php`.
@@ -38,7 +40,9 @@ Si une ancienne copie est déjà installée, sauvegarder ses réglages et sa tab
 
 ### Mise à niveau d’une installation déjà nommée `autostock`
 
-Pour une installation portant déjà ce nom technique en version 2.0.0, 2.1.0 ou 2.2.0, remplacer les fichiers par la version 2.3.0 puis lancer la mise à niveau depuis le gestionnaire de modules, sans désinstaller le module. Les réglages, le jeton cron et les produits suivis sont conservés. Depuis la version 2.0.0, le script de mise à niveau 2.1.0 convertit uniquement la table de suivi en InnoDB pour garantir les transactions ; cette opération peut verrouiller la table pendant la conversion. Le script 2.3.0 enregistre le hook de gestion des produits indisponibles : remplacer uniquement les fichiers sans lancer la mise à niveau ne suffit pas pour activer cette fonctionnalité sur une installation existante.
+Pour une installation portant déjà ce nom technique, importer la version 2.4.0 et lancer la mise à niveau depuis le gestionnaire de modules. Les réglages, le jeton cron et les produits suivis sont conservés. Pour les versions antérieures à 2.1.0, la mise à niveau convertit la table de suivi en InnoDB et peut la verrouiller temporairement. Pour les versions antérieures à 2.3.0, elle enregistre aussi le hook de gestion des produits indisponibles.
+
+La désinstallation efface le suivi. Les produits déjà désactivés restent désactivés et devront être réactivés manuellement si nécessaire.
 
 ## Fonctionnement
 
@@ -50,7 +54,7 @@ Pour une installation portant déjà ce nom technique en version 2.0.0, 2.1.0 ou
 - Les mises à jour sont groupées et exécutées dans une transaction, sans charger tous les objets `Product` en mémoire.
 - Un verrou MySQL/MariaDB par installation et boutique empêche deux synchronisations simultanées. Les lectures de verrou contournent le cache SQL.
 - Seules les boutiques actives où le module est activé sont synchronisées. Leurs réglages héritent de leur propre groupe multiboutique.
-- Une ligne de stock agrégé absente est considérée comme une quantité `0`.
+- Une ligne de stock agrégé absente laisse le statut du produit inchangé. Un stock réellement enregistré à `0` reste soumis au seuil configuré.
 
 ## Produits désactivés et référencement
 
@@ -68,7 +72,7 @@ Après mise à niveau, purger les éventuels caches de pages ou CDN qui ont déj
 
 Un webcron permet de planifier la synchronisation en appelant une URL HTTP depuis un service externe, sans accès aux tâches cron du serveur.
 
-1. Ouvrir la configuration d’`autostock`, panneau **Cron et webcron**.
+1. En tant que super-administrateur, ouvrir la configuration d’`autostock`, panneau **Cron et webcron**.
 2. Copier le champ **URL webcron** de la boutique concernée dans le service de planification.
 3. Choisir la méthode **GET**, sans corps de requête ni connexion au back-office. Le jeton secret est déjà inclus dans l’URL HTTPS.
 4. Choisir la fréquence et le fuseau horaire dans le service, par exemple tous les jours à 05 h 00 en Europe/Paris. Le module ne programme pas lui-même les appels.
@@ -94,6 +98,7 @@ Le cron et le webcron répondent en JSON, y compris en mode maintenance, et renv
 
 - **Seuil de stock** : un produit est désactivé si sa quantité est inférieure ou égale à ce seuil. La valeur par défaut est `0`.
 - **Réactivation automatique** : si elle est active, seuls les produits mémorisés comme ayant été désactivés par autostock sont réactivés.
+- **Simuler les changements** : affiche le nombre de désactivations et de réactivations prévues dans les boutiques du contexte. La simulation lit les réglages enregistrés et ne modifie aucune fiche. Les compteurs peuvent évoluer si le stock change avant l’exécution.
 - **Exécuter maintenant** : lance la synchronisation sur les boutiques du contexte courant.
 - **Régénérer le jeton** : invalide immédiatement les anciennes URL de cron.
 

@@ -4,7 +4,9 @@
     <body>
       <trans-unit id="module_name"><source>autostock</source><target>autostock</target></trans-unit>
       <trans-unit id="module_description"><source>Automatically disables out-of-stock products and optionally reactivates them when stock returns.</source><target>Désactive automatiquement les produits en rupture de stock et peut les réactiver lorsque le stock revient.</target></trans-unit>
-      <trans-unit id="uninstall_confirmation"><source>Uninstall autostock and remove its tracking data?</source><target>Désinstaller autostock et supprimer ses données de suivi ?</target></trans-unit>
+      <trans-unit id="uninstall_confirmation"><source>Uninstall autostock and remove its tracking data? Products disabled by the module will remain disabled.</source><target>Désinstaller autostock et supprimer ses données de suivi ? Les produits désactivés par le module resteront désactivés.</target></trans-unit>
+      <trans-unit id="preview_changes"><source>Preview changes</source><target>Simuler les changements</target></trans-unit>
+      <trans-unit id="preview_result"><source>Preview using saved settings: %disabled% product(s) would be disabled and %enabled% enabled. No products were changed.</source><target>Simulation avec les réglages enregistrés : %disabled% produit(s) seraient désactivés et %enabled% réactivés. Aucun produit n’a été modifié.</target></trans-unit>
       <trans-unit id="token_regenerated"><source>The cron token has been regenerated.</source><target>Le jeton du cron a été régénéré.</target></trans-unit>
       <trans-unit id="request_invalid"><source>Invalid request or insufficient permissions.</source><target>Requête invalide ou droits insuffisants.</target></trans-unit>
       <trans-unit id="token_error"><source>The cron token could not be regenerated.</source><target>Le jeton du cron n’a pas pu être régénéré.</target></trans-unit>
@@ -30,6 +32,7 @@
       <trans-unit id="cron_help"><source>Call the URL for each shop from your scheduler. Keep the token secret.</source><target>Appelez l’URL de chaque boutique depuis votre planificateur. Gardez le jeton secret.</target></trans-unit>
       <trans-unit id="run_now"><source>Run now</source><target>Exécuter maintenant</target></trans-unit>
       <trans-unit id="regenerate_token"><source>Regenerate token</source><target>Régénérer le jeton</target></trans-unit>
+      <trans-unit id="global_token_permission"><source>Only super administrators can manage the global cron token.</source><target>Seuls les super-administrateurs peuvent gérer le jeton cron global.</target></trans-unit>
     </body>
   </file>
 </xliff>

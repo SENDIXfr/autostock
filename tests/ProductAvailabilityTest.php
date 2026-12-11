@@ -12,7 +12,9 @@ $address = stream_socket_get_name($listener, false);
 fclose($listener);
 $command = escapeshellarg(PHP_BINARY) . ' -S ' . escapeshellarg($address) . ' '
     . escapeshellarg(__DIR__ . '/fixtures/product-request.php');
-$process = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
+$serverLog = tmpfile();
+checkAvailability(is_resource($serverLog), 'Cannot open temporary PHP HTTP server log.');
+$process = proc_open($command, [0 => ['pipe', 'r'], 1 => $serverLog, 2 => $serverLog], $pipes,
     dirname(__DIR__), null, ['bypass_shell' => true]);
 checkAvailability(is_resource($process), 'Cannot start local PHP HTTP server.');
 fclose($pipes[0]);
@@ -25,8 +27,8 @@ try {
         usleep(100000);
     }
     if (!$ready) {
-        stream_set_blocking($pipes[2], false);
-        throw new RuntimeException('Local PHP HTTP server did not start: ' . stream_get_contents($pipes[2]));
+        rewind($serverLog);
+        throw new RuntimeException('Local PHP HTTP server did not start: ' . stream_get_contents($serverLog));
     }
     $cases = [
         [['id_product' => 7], 'GET', 503],
@@ -83,7 +85,6 @@ try {
     echo 'Product availability tests passed (' . count($cases) . " HTTP requests).\n";
 } finally {
     proc_terminate($process);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
     proc_close($process);
+    fclose($serverLog);
 }

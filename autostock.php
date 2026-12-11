@@ -22,7 +22,7 @@ class Autostock extends Module
     {
         $this->name = 'autostock';
         $this->tab = 'administration';
-        $this->version = '2.3.0';
+        $this->version = '2.4.0';
         $this->author = 'SENDIX';
         $this->need_instance = 0;
         $this->is_configurable = 1;
@@ -42,7 +42,7 @@ class Autostock extends Module
             self::TRANSLATION_DOMAIN
         );
         $this->confirmUninstall = $this->trans(
-            'Uninstall autostock and remove its tracking data?',
+            'Uninstall autostock and remove its tracking data? Products disabled by the module will remain disabled.',
             [],
             self::TRANSLATION_DOMAIN
         );
@@ -86,8 +86,15 @@ class Autostock extends Module
     {
         $output = '';
 
+        if (!$this->canConfigure()) {
+            return $this->displayError(
+                $this->trans('Invalid request or insufficient permissions.', [], self::TRANSLATION_DOMAIN)
+            );
+        }
+
         $isAction = Tools::isSubmit('submitAutostockSettings')
             || Tools::isSubmit('submitAutostockRun')
+            || Tools::isSubmit('submitAutostockPreview')
             || Tools::isSubmit('submitAutostockToken');
 
         if ($isAction && !$this->isValidConfigurationRequest()) {
@@ -100,12 +107,18 @@ class Autostock extends Module
             $output .= $this->processSettings();
         }
 
-        if (Tools::isSubmit('submitAutostockRun')) {
-            $output .= $this->processManualRun();
+        if (Tools::isSubmit('submitAutostockPreview')) {
+            $output .= $this->processManualRun(true);
+        } elseif (Tools::isSubmit('submitAutostockRun')) {
+            $output .= $this->processManualRun(false);
         }
 
         if (Tools::isSubmit('submitAutostockToken')) {
-            if (Configuration::updateGlobalValue(self::CONFIG_TOKEN, $this->generateToken())) {
+            if (!$this->context->employee->isSuperAdmin()) {
+                $output .= $this->displayError(
+                    $this->trans('Only super administrators can manage the global cron token.', [], self::TRANSLATION_DOMAIN)
+                );
+            } elseif (Configuration::updateGlobalValue(self::CONFIG_TOKEN, $this->generateToken())) {
                 $output .= $this->displayConfirmation(
                     $this->trans('The cron token has been regenerated.', [], self::TRANSLATION_DOMAIN)
                 );
@@ -255,6 +268,11 @@ class Autostock extends Module
      */
     public function runSynchronization($idShop)
     {
+        return $this->synchronizeShop($idShop, false);
+    }
+
+    private function synchronizeShop($idShop, $preview)
+    {
         $idShop = (int) $idShop;
         $shop = new Shop($idShop);
 
@@ -280,6 +298,10 @@ class Autostock extends Module
             true
         );
         $synchronizer = new StockSynchronizer(Db::getInstance(), _DB_PREFIX_, $threshold);
+
+        if ($preview) {
+            return $synchronizer->preview($idShop, $autoReactivate);
+        }
 
         self::$synchronizationRunning = true;
 
@@ -335,10 +357,14 @@ class Autostock extends Module
         $token = Tools::getValue('autostock_token');
 
         return isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST'
-            && $this->context->employee && $this->context->employee->isLoggedBack()
-            && $this->getPermission('configure')
             && is_string($token)
             && hash_equals(Tools::getAdminTokenLite('AdminModules'), $token);
+    }
+
+    private function canConfigure()
+    {
+        return $this->context->employee && $this->context->employee->isLoggedBack()
+            && $this->getPermission('configure');
     }
 
     private function processSettings()
@@ -373,18 +399,27 @@ class Autostock extends Module
         );
     }
 
-    private function processManualRun()
+    private function processManualRun($preview)
     {
         try {
-            $result = $this->runForContextShops();
+            $result = $this->runForContextShops($preview);
+            $counts = [
+                '%disabled%' => $result['disabled'],
+                '%enabled%' => $result['enabled'],
+            ];
+
+            if ($preview) {
+                return $this->displayInformation($this->trans(
+                    'Preview using saved settings: %disabled% product(s) would be disabled and %enabled% enabled. No products were changed.',
+                    $counts,
+                    self::TRANSLATION_DOMAIN
+                ));
+            }
 
             return $this->displayConfirmation(
                 $this->trans(
                     'Synchronization completed: %disabled% product(s) disabled, %enabled% product(s) enabled.',
-                    [
-                        '%disabled%' => (int) $result['disabled'],
-                        '%enabled%' => (int) $result['enabled'],
-                    ],
+                    $counts,
                     self::TRANSLATION_DOMAIN
                 )
             );
@@ -404,12 +439,12 @@ class Autostock extends Module
     /**
      * @return array{disabled: int, enabled: int}
      */
-    private function runForContextShops()
+    private function runForContextShops($preview = false)
     {
         $totals = ['disabled' => 0, 'enabled' => 0];
 
         foreach ($this->getRunnableShopIds() as $idShop) {
-            $result = $this->runSynchronization($idShop);
+            $result = $this->synchronizeShop($idShop, $preview);
             $totals['disabled'] += $result['disabled'];
             $totals['enabled'] += $result['enabled'];
         }
@@ -533,9 +568,11 @@ class Autostock extends Module
     private function renderCronPanel()
     {
         $urls = [];
-        $token = (string) Configuration::getGlobalValue(self::CONFIG_TOKEN);
+        $canManageToken = $this->context->employee->isSuperAdmin();
+        $shopIds = $canManageToken ? $this->getRunnableShopIds() : [];
+        $token = $shopIds ? (string) Configuration::getGlobalValue(self::CONFIG_TOKEN) : '';
 
-        foreach ($this->getRunnableShopIds() as $idShop) {
+        foreach ($shopIds as $idShop) {
             $shop = new Shop($idShop);
             $idLang = (int) Configuration::get('PS_LANG_DEFAULT', null, (int) $shop->id_shop_group, $idShop);
             $url = $this->context->link->getModuleLink(
@@ -571,10 +608,8 @@ class Autostock extends Module
             ['configure' => $this->name]
         );
 
-        return '<div class="panel">'
-            . '<h3><i class="icon-time"></i> '
-            . Tools::safeOutput($this->trans('Cron and webcron', [], self::TRANSLATION_DOMAIN)) . '</h3>'
-            . '<p>' . Tools::safeOutput($this->trans(
+        $cronDetails = $canManageToken
+            ? '<p>' . Tools::safeOutput($this->trans(
                 'Copy each shop URL into your webcron service and select the GET method. Set the schedule in that service, for example daily at 05:00.',
                 [],
                 self::TRANSLATION_DOMAIN
@@ -585,15 +620,31 @@ class Autostock extends Module
                 self::TRANSLATION_DOMAIN
             )) . '</p>'
             . '<ul>' . implode('', $urls) . '</ul>'
+            : '<p>' . Tools::safeOutput($this->trans(
+                'Only super administrators can manage the global cron token.',
+                [],
+                self::TRANSLATION_DOMAIN
+            )) . '</p>';
+
+        $rotateButton = $canManageToken
+            ? '<button type="submit" name="submitAutostockToken" class="btn btn-default">'
+                . '<i class="icon-refresh"></i> '
+                . Tools::safeOutput($this->trans('Regenerate token', [], self::TRANSLATION_DOMAIN)) . '</button>'
+            : '';
+
+        return '<div class="panel">'
+            . '<h3><i class="icon-time"></i> '
+            . Tools::safeOutput($this->trans('Cron and webcron', [], self::TRANSLATION_DOMAIN)) . '</h3>'
+            . $cronDetails
             . '<form method="post" action="' . Tools::safeOutput($action) . '" class="form-inline">'
             . '<input type="hidden" name="autostock_token" value="'
             . Tools::safeOutput(Tools::getAdminTokenLite('AdminModules')) . '">'
+            . '<button type="submit" name="submitAutostockPreview" class="btn btn-default">'
+            . Tools::safeOutput($this->trans('Preview changes', [], self::TRANSLATION_DOMAIN)) . '</button> '
             . '<button type="submit" name="submitAutostockRun" class="btn btn-primary">'
             . '<i class="icon-play"></i> '
             . Tools::safeOutput($this->trans('Run now', [], self::TRANSLATION_DOMAIN)) . '</button> '
-            . '<button type="submit" name="submitAutostockToken" class="btn btn-default">'
-            . '<i class="icon-refresh"></i> '
-            . Tools::safeOutput($this->trans('Regenerate token', [], self::TRANSLATION_DOMAIN)) . '</button>'
+            . $rotateButton
             . '</form></div>';
     }
 
